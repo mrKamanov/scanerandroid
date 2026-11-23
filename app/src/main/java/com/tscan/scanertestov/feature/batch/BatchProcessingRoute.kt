@@ -194,6 +194,9 @@ fun BatchProcessingRoute(navController: NavHostController) {
         )
     }
 
+    fun layoutFor(q: Int, c: Int): BatchPageLayout =
+        if (com.tscan.scanertestov.feature.tests.autoColumnsFor(q, c) == 2) BatchPageLayout.TwoColumns else BatchPageLayout.OneColumn
+
     fun renumberWorkTitles(items: List<BatchWorkItem>): List<BatchWorkItem> =
         items.mapIndexed { index, item -> item.copy(title = "Работа №${index + 1}") }
 
@@ -224,6 +227,8 @@ fun BatchProcessingRoute(navController: NavHostController) {
                     // Бланк v2 (угловые метки): вариант — по кружку, ученик — по коду; иначе прежний путь.
                     val v2 = withContext(Dispatchers.Default) {
                         readBlankV2(appContext, bmp, questionCount, optionCount, columnCount, hiddenBubblesOfTest())
+                            // Колонки в настройке могли не переключить — пробуем как на бланке.
+                            ?: readBlankV2(appContext, bmp, questionCount, optionCount, 3 - columnCount, hiddenBubblesOfTest())
                     }
                     if (v2 != null) {
                         savedNameCropPath = saveNameCropImage(appContext, workId, v2.nameCrop)
@@ -696,6 +701,8 @@ fun BatchProcessingRoute(navController: NavHostController) {
                     val hadTestCriteria = state.gradingCriteriaJson != null && q != state.questionsCount
                     state = state.copy(
                         questionsCount = q,
+                        // Колонки — как приложение ставит их на бланке при таком числе вопросов (их можно поменять).
+                        pageLayout = layoutFor(q, state.choicesCount),
                         correctAnswers = normalizedBase,
                         correctAnswersByVariant = normalizedVariants,
                         gradingCriteriaJson = if (hadTestCriteria) null else state.gradingCriteriaJson,
@@ -710,6 +717,7 @@ fun BatchProcessingRoute(navController: NavHostController) {
                     val hadTestCriteria = state.gradingCriteriaJson != null && c != state.choicesCount
                     state = state.copy(
                         choicesCount = c,
+                        pageLayout = layoutFor(state.questionsCount, c),
                         correctAnswers = normalizedBase,
                         correctAnswersByVariant = normalizedVariants,
                         gradingCriteriaJson = if (hadTestCriteria) null else state.gradingCriteriaJson,
@@ -841,13 +849,17 @@ fun BatchProcessingRoute(navController: NavHostController) {
                                     val bmp = decodeBitmapFromContentUri(appContext, Uri.parse(item.contentUri))
                                     // Бланк v2: вариант и код ученика читаются здесь, даже если авто-распознавание выключено —
                                     // иначе работа без варианта проверилась бы по ключу варианта 1.
+                                    // Колонки бланка: как задано, а если сетка так не нашлась — как на снимке (учитель мог
+                                    // не переключить «1 колонка / 2 колонки» при ручной настройке).
+                                    var cols = columnCount
+                                    fun readHeader(c: Int) = runCatching {
+                                        readBlankV2(
+                                            appContext, bmp!!, snapshot.questionsCount, snapshot.choicesCount, c,
+                                            hiddenBubblesOfTest(snapshot.testId),
+                                        )?.also { it.nameCrop.release() }
+                                    }.getOrNull()
                                     val header = if (bmp != null && (item.effectiveVariant() == null || item.studentCode == null)) {
-                                        runCatching {
-                                            readBlankV2(
-                                                appContext, bmp, snapshot.questionsCount, snapshot.choicesCount, columnCount,
-                                                hiddenBubblesOfTest(snapshot.testId),
-                                            )?.also { it.nameCrop.release() }
-                                        }.getOrNull()
+                                        readHeader(cols) ?: readHeader(3 - cols)?.also { cols = 3 - cols }
                                     } else null
                                     val variant = item.effectiveVariant() ?: header?.variant
                                     val code = item.studentCode ?: header?.code
@@ -856,24 +868,34 @@ fun BatchProcessingRoute(navController: NavHostController) {
                                     val cfg = BatchOmrConfig(
                                         questionsCount = snapshot.questionsCount,
                                         choicesCount = snapshot.choicesCount,
-                                        columnCount = columnCount,
+                                        columnCount = cols,
                                         answerKey = if (snapshot.answerKeyVariantsCount <= 0 || variant == null) keyBase
                                         else snapshot.correctAnswersByVariant[variant] ?: keyBase,
                                         strictScoring = snapshot.strictScoring,
                                         hiddenBubbleIds = hiddenBubblesOfTest(snapshot.testId, variant),
                                     )
-                                    fun result(omr: com.tscan.scanertestov.feature.batch.engine.BatchOmrResult? = null, error: String? = null) =
+                                    fun result(
+                                        omr: com.tscan.scanertestov.feature.batch.engine.BatchOmrResult? = null,
+                                        error: String? = null,
+                                        config: BatchOmrConfig = cfg,
+                                    ) =
                                         BatchRunItemResult(
                                             title = item.title,
-                                            layoutLabel = layout.label,
-                                            config = cfg,
+                                            layoutLabel = if (config.columnCount == 2) BatchPageLayout.TwoColumns.label else BatchPageLayout.OneColumn.label,
+                                            config = config,
                                             detectedVariant = variant,
                                             detectedStudentSurname = who.issued?.surname ?: item.detectedStudentSurname.takeIf { who.unknownCode == null },
                                             detectedStudentName = who.issued?.name ?: item.detectedStudentName.takeIf { who.unknownCode == null },
                                             detectedJournalClassName = who.issued?.className ?: item.detectedJournalClassName,
                                             nameCropPath = item.nameCropPath,
                                             studentNote = who.note,
-                                            warning = who.warning,
+                                            warning = listOfNotNull(
+                                                who.warning,
+                                                if (omr?.contourFound == true && config.columnCount != columnCount) {
+                                                    "На бланке ${if (config.columnCount == 2) "2 колонки" else "1 колонка"}, а в настройке — " +
+                                                        "${if (columnCount == 2) "2 колонки" else "1 колонка"}. Проверено как на бланке."
+                                                } else null,
+                                            ).joinToString("\n").ifBlank { null },
                                             variantUnread = snapshot.answerKeyVariantsCount > 1 && variant == null,
                                             omr = omr,
                                             error = error,
@@ -882,7 +904,14 @@ fun BatchProcessingRoute(navController: NavHostController) {
                                         result(error = "не удалось открыть изображение")
                                     } else {
                                         try {
-                                            result(omr = BatchOmrEngine.process(context = appContext, bitmap = bmp, config = cfg))
+                                            val first = BatchOmrEngine.process(context = appContext, bitmap = bmp, config = cfg)
+                                            if (first.contourFound) {
+                                                result(omr = first)
+                                            } else {
+                                                val alt = cfg.copy(columnCount = 3 - cfg.columnCount)
+                                                val second = BatchOmrEngine.process(context = appContext, bitmap = bmp, config = alt)
+                                                if (second.contourFound) result(omr = second, config = alt) else result(omr = first)
+                                            }
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: Exception) {
