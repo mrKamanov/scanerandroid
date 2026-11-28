@@ -12,26 +12,35 @@ import android.net.Uri
 import android.widget.Toast
 
 fun Context.openHttpUrl(url: String) {
-    val uri = Uri.parse(url)
-    val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-        addCategory(Intent.CATEGORY_BROWSABLE)
+    val uri = Uri.parse(url.trim())
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") {
+        Toast.makeText(this, "Некорректная ссылка", Toast.LENGTH_SHORT).show()
+        return
     }
+    val viewIntent = Intent(Intent.ACTION_VIEW, uri)
     val launchContext = findActivity() ?: this
+    applyLaunchFlags(launchContext, viewIntent)
     val chooser = Intent.createChooser(viewIntent, null)
-    if (launchContext !is Activity) {
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    applyLaunchFlags(launchContext, chooser)
     try {
-        if (viewIntent.resolveActivity(launchContext.packageManager) == null) {
-            throw ActivityNotFoundException(url)
-        }
         launchContext.startActivity(chooser)
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(
-            launchContext,
-            "Не удалось открыть ссылку. Установите браузер или откройте: $url",
-            Toast.LENGTH_LONG,
-        ).show()
+        try {
+            launchContext.startActivity(viewIntent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(
+                launchContext,
+                "Не удалось открыть ссылку. Установите браузер или откройте: $url",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+}
+
+private fun applyLaunchFlags(launchContext: Context, intent: Intent) {
+    if (launchContext !is Activity) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
 
