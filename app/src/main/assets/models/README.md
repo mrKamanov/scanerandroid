@@ -9,8 +9,10 @@
 `claude/train/finetune_128.py`, результат — `claude/train/out/`). Прежние 64×64 и 256×256 убраны (на фото работали хуже,
 выбора модели в настройках больше нет).
 
-Исходная (до дообучения) модель — [TscanSDK_IIMODELS/omr_models/128x128_model](https://github.com/mrKamanov/TscanSDK_IIMODELS/tree/master/omr_models);
-её копия — `claude/train/orig/`. Для сборки нужна именно дообученная — положите её из `claude/train/out/`.
+Исходная (до дообучения) модель — [TscanSDK_IIMODELS/omr_models/128x128_model](https://github.com/mrKamanov/TscanSDK_IIMODELS/tree/master/omr_models/128x128_model);
+её копия — `claude/train/orig/`.
+
+**Дообученная для приложения (finetune №1)** — [TscanSDK_IIMODELS/omr_models/128x128_scanertestov_finetune1](https://github.com/mrKamanov/TscanSDK_IIMODELS/tree/master/omr_models/128x128_scanertestov_finetune1): скачайте `best_128x128_model.onnx` или соберите из локального `claude/train/out/`.
 
 ## OCR (имена / цифры)
 
